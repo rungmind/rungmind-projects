@@ -1,0 +1,21 @@
+# Rungmind P02 - Water Leak Guard. Full guide: rungmind, "Water Leak Guard".
+# Level 1, automation 1 of 3: wet floor -> critical alert that rings on silent.
+alias: "Leak - first alert"
+mode: parallel
+max: 4
+triggers:
+  - trigger: state
+    entity_id:
+      - binary_sensor.YOUR_LEAK_SENSOR_1
+    to: "on"
+    for: { seconds: 5 }
+actions:
+  - action: notify.mobile_app_YOUR_PHONE
+    data:
+      title: "WATER - {{ (area_name(trigger.entity_id) or 'house') | upper }}"
+      message: "Leak since {{ now().strftime('%H:%M') }}. Go and look now."
+      data:
+        push: { sound: { name: default, critical: 1, volume: 1.0 } }   # iPhone: rings on mute
+        ttl: 0                                                         # Android
+        priority: high
+        channel: alarm_stream

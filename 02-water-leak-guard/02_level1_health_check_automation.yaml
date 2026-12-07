@@ -1,0 +1,33 @@
+# Rungmind P02 - Water Leak Guard. Level 1, automation 2 of 3: daily health check at 19:00.
+# A dead sensor looks exactly like a dry floor. This finds every entity with the label "leak_sensor".
+alias: "Leak sensors - daily health check"
+mode: single
+triggers:
+  - trigger: time
+    at: "19:00:00"
+variables:
+  problems: >-
+    {% set ns = namespace(out=[]) %}
+    {% if label_entities('leak_sensor') | count == 0 %}
+      {% set ns.out = ['No entity has the label leak_sensor: nothing is being checked'] %}
+    {% endif %}
+    {% for e in label_entities('leak_sensor') %}
+      {% set s = states[e] %}
+      {% set n = state_attr(e, 'friendly_name') or e %}
+      {% if s is none or s.state in ['unavailable', 'unknown'] %}
+        {% set ns.out = ns.out + [n ~ ': offline'] %}
+      {% elif e.startswith('sensor.') and s.state | int(100) < 20 %}
+        {% set ns.out = ns.out + [n ~ ': battery ' ~ s.state ~ ' %'] %}
+      {% elif e.startswith('sensor.') and (now() - s.last_reported).total_seconds() > 93600 %}
+        {% set ns.out = ns.out + [n ~ ': silent for 26 h'] %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.out }}
+conditions:
+  - condition: template
+    value_template: "{{ problems | count > 0 }}"
+actions:
+  - action: notify.mobile_app_YOUR_PHONE
+    data:
+      title: "Leak sensor needs you"
+      message: "{{ problems | join(' · ') }}. Until it is fixed, that spot is not protected."

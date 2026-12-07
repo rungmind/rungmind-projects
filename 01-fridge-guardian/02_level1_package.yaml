@@ -1,0 +1,150 @@
+# packages/fridge_guardian.yaml   (enable packages: homeassistant: packages: !include_dir_named packages)
+template:
+  - binary_sensor:
+      # Compressor ON with hysteresis: on above 12 W, off below 8 W (set ON at ~half YOUR lowest running power);
+      # above 150 W is the defrost heater, not the compressor
+      - name: "Fridge compressor running"
+        unique_id: fridge_compressor_running
+        state: >
+          {% set p = states('sensor.fridge_power') | float(0) %}
+          {{ p < 150 and (p > 12 or (p > 8 and this.state == 'on')) }}
+        delay_off: "00:00:40"          # merge the one-sample dip at a compressor start spike
+        availability: "{{ has_value('sensor.fridge_power') }}"
+
+      # Defrost heater block: high, steady power for 2+ minutes
+      - name: "Fridge defrosting"
+        unique_id: fridge_defrosting
+        state: "{{ states('sensor.fridge_power') | float(0) > 150 }}"
+        delay_on: "00:02:00"
+        availability: "{{ has_value('sensor.fridge_power') }}"
+
+      # Quiet window: defrost + recovery run afterwards (long runs here are normal)
+      - name: "Fridge defrost window"
+        unique_id: fridge_defrost_window
+        state: "{{ is_state('binary_sensor.fridge_defrosting', 'on') }}"
+        delay_off: "01:30:00"
+
+sensor:
+  - platform: history_stats
+    name: "Fridge duty 6h"
+    unique_id: fridge_duty_6h
+    entity_id: binary_sensor.fridge_compressor_running
+    state: "on"
+    type: ratio
+    end: "{{ now() }}"
+    duration: { hours: 6 }
+
+  - platform: history_stats
+    name: "Fridge cycles 6h"
+    unique_id: fridge_cycles_6h
+    entity_id: binary_sensor.fridge_compressor_running
+    state: "on"
+    type: count
+    end: "{{ now() }}"
+    duration: { hours: 6 }
+
+  - platform: history_stats
+    name: "Fridge duty 24h"
+    unique_id: fridge_duty_24h
+    entity_id: binary_sensor.fridge_compressor_running
+    state: "on"
+    type: ratio
+    end: "{{ now() }}"
+    duration: { hours: 24 }
+
+  - platform: history_stats
+    name: "Fridge duty this week"
+    unique_id: fridge_duty_7d
+    entity_id: binary_sensor.fridge_compressor_running
+    state: "on"
+    type: ratio
+    end: "{{ now() }}"
+    duration: { days: 7 }
+
+  - platform: history_stats
+    name: "Fridge duty last week"
+    unique_id: fridge_duty_prev_7d
+    entity_id: binary_sensor.fridge_compressor_running
+    state: "on"
+    type: ratio
+    end: "{{ now() - timedelta(days=7) }}"
+    duration: { days: 7 }
+
+utility_meter:
+  fridge_energy_daily:
+    source: sensor.fridge_energy
+    cycle: daily
+
+automation:
+  - alias: "Fridge - running too long (door ajar?)"
+    id: fridge_long_run
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.fridge_compressor_running
+        to: "on"
+        for: "00:45:00"                # ~3x the normal longest run; tune from data
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.fridge_defrost_window
+        state: "off"
+    actions:
+      - action: notify.mobile_app_phone   # use your own notify service
+        data:
+          title: "Fridge"
+          message: "Compressor has run 45 min non-stop. Check the doors are closed."
+
+  - alias: "Fridge - almost never stops"
+    id: fridge_stuck_on
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.fridge_duty_6h
+        above: 85
+        for: "00:10:00"
+    conditions:
+      - condition: numeric_state
+        entity_id: sensor.fridge_cycles_6h
+        below: 3
+    actions:
+      - action: notify.mobile_app_phone
+        data:
+          title: "Fridge"
+          message: >
+            Running {{ states('sensor.fridge_duty_6h') | round(0) }} % of the last 6 h.
+            Check door, fast-freeze setting and the coils at the back (pull the fridge's plug before cleaning them).
+            If it stays like this, call a technician.
+
+  - alias: "Fridge - no power or plug offline"
+    id: fridge_dead
+    triggers:
+      - trigger: state
+        entity_id: sensor.fridge_power
+        to: "unavailable"
+        for: "00:10:00"
+      - trigger: numeric_state
+        entity_id: sensor.fridge_power
+        below: 0.5
+        for: "03:00:00"                # no idle draw at all for 3 h = suspicious
+    actions:
+      - action: notify.mobile_app_phone
+        data:
+          title: "Fridge"
+          message: "No reading from the fridge plug. Check the fridge has power (lights, breaker and RCD at the board); if the breaker or RCD keeps tripping, don't keep resetting it, call an electrician. Follow food-safety advice after an outage."
+
+  - alias: "Fridge - weekly summary"
+    id: fridge_weekly
+    triggers:
+      - trigger: time
+        at: "18:00:00"
+    conditions:
+      - condition: time
+        weekday: [sun]
+    actions:
+      - variables:
+          now_d: "{{ states('sensor.fridge_duty_this_week') | float(0) }}"
+          prev_d: "{{ states('sensor.fridge_duty_last_week') | float(0) }}"
+      - action: notify.mobile_app_phone
+        data:
+          title: "Fridge - weekly"
+          message: >
+            Duty {{ now_d | round(0) }} % this week vs {{ prev_d | round(0) }} % last week.
+            {% if prev_d > 0 and now_d > prev_d * 1.15 %}Working harder than usual - check the door seal, coils and room temperature.{% else %}Normal.{% endif %}

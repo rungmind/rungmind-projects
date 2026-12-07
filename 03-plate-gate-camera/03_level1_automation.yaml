@@ -1,0 +1,38 @@
+# Rungmind P03 - Right plate, wrong car. Full guide: rungmind, "Right plate, wrong car".
+# READ FIRST: this file can open a real gate.
+# - Only for a potential-free relay contact on the gate controller's separate OPEN input, connected by an installer or
+#   an electrician. Before anything is connected, the installer confirms the gate is safe to open by itself, or from a
+#   phone, even when nobody can see it.
+# - Never the step-by-step, close or photocell terminals. Nothing in this file closes the gate.
+# - Set the Shelly's own auto-off to 1 second and its power-on state to off. Keep switch.gate_open_contact out of
+#   dashboards, voice assistants and groups.
+# - The picture on your phone is not a view of the gate. Only the gate's own photocells, safety edges and force limit
+#   protect people; leave them as the installer set them. This is a convenience, not security.
+# - After pasting, run Check Configuration (Developer Tools > YAML).
+# Level 1. Turn this automation off when you add Level 2 (Level 2 asks by itself).
+alias: "Plate gate L1 - a car stops, ask"
+id: plate_gate_l1_ask
+mode: single
+max_exceeded: silent
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.driveway_vehicle
+    to: "on"
+    for:
+      seconds: 5
+conditions:
+  - condition: state
+    entity_id: input_boolean.plate_gate_enabled
+    state: "on"
+  - condition: state                  # no gate-closed sensor yet? delete these 3 lines (Level 1 only; required from Level 2 on)
+    entity_id: binary_sensor.gate_closed
+    state: "on"
+actions:
+  - action: script.turn_on            # start the ask without waiting for it
+    target:
+      entity_id: script.plate_gate_ask
+    data:
+      variables:
+        reason: "A car stopped at the gate. Open?"
+  - delay:
+      minutes: 2                      # one question per car

@@ -1,0 +1,7 @@
+# Rungmind P02 - Water Leak Guard. Level 2: one name that reaches every phone.
+notify:
+  - platform: group
+    name: all_phones
+    services:
+      - action: mobile_app_YOUR_PHONE
+      - action: mobile_app_SECOND_PHONE

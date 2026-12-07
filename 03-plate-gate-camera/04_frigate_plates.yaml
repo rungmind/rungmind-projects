@@ -1,0 +1,34 @@
+# Rungmind P03 - Frigate plate reading.
+# Opens nothing by itself, but it decides which plates count as yours.
+# Keep match_distance: 0 and recognition_threshold at 0.9 or higher. Write known plates as plain text (no * . [ ]).
+# Aim the camera at your own driveway only; hide road and neighbours with the camera's own privacy mask.
+# Turn debug_save_plates off after tuning and delete its files.
+mqtt:
+  enabled: true
+  host: 192.168.20.10                  # the address of your Home Assistant / broker
+  user: frigate
+  password: "{FRIGATE_MQTT_PASSWORD}"  # from an environment variable, not typed here
+
+lpr:
+  enabled: true
+  recognition_threshold: 0.9
+  min_plate_length: 6                  # set for your country
+  format: "^DEMO ?[0-9]{2}$"           # example only: use your country's plate pattern
+  match_distance: 0                    # exact match only - no "close enough" for a gate
+  # plain plate text only: Frigate reads these as patterns, so * . [ ] would let other plates count as yours
+  known_plates:
+    Car 1: ["DEMO 01"]
+    Car 2: ["DEMO 02"]
+
+cameras:
+  driveway:
+    ffmpeg:
+      inputs:
+        - path: rtsp://USER:{FRIGATE_RTSP_PASSWORD}@CAMERA_IP/STREAM   # password from an environment variable; stream path: see your camera's manual
+          roles: [detect, record]
+    objects:
+      track: [car]
+    motion:
+      improve_contrast: false          # Frigate's advice for dark night frames
+      mask:
+        - "0,0,400,0,400,60,0,60"      # the camera's timestamp, so it isn't read as a plate

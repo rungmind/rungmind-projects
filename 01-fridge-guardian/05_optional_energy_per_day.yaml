@@ -1,0 +1,30 @@
+utility_meter:
+  # fridge_energy_daily already exists in the Level 1 package; only the weekly meter is new.
+  fridge_energy_weekly:
+    source: sensor.fridge_energy
+    cycle: weekly
+
+automation:
+  - alias: "Fridge - yesterday's energy above last week's average"
+    id: fridge_kwh_day_trend
+    triggers:
+      - trigger: time
+        at: "00:05:00"
+    variables:
+      yesterday: "{{ state_attr('sensor.fridge_energy_daily', 'last_period') | float(0) }}"
+      # last week's total divided by 7 = last week's daily average (0 until one week has finished)
+      baseline: "{{ (state_attr('sensor.fridge_energy_weekly', 'last_period') | float(0)) / 7 }}"
+      unit: "{{ state_attr('sensor.fridge_energy_daily', 'unit_of_measurement') | default('kWh', true) }}"
+    conditions:
+      - condition: template
+        value_template: "{{ now().weekday() != 0 }}"      # skip Monday 00:05 (see below)
+      - condition: template
+        value_template: "{{ baseline > 0 and yesterday > baseline * 1.20 }}"
+    actions:
+      - action: notify.mobile_app_phone   # use your own notify service
+        data:
+          title: "Fridge - energy"
+          message: >
+            Yesterday {{ yesterday | round(2) }} {{ unit }}, last week's daily average {{ baseline | round(2) }} {{ unit }}
+            ({{ ((yesterday / baseline - 1) * 100) | round(0) | int }} % more). Check the door seal, the coils at the back
+            and the room temperature. Not a fault report: just a fridge working harder than usual.

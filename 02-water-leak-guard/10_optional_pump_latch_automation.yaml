@@ -1,0 +1,18 @@
+# Rungmind P02 - Water Leak Guard. Optional: keep the pump off while the latch is on.
+alias: "Pump leak latch guard"
+mode: single
+triggers:
+  - trigger: state
+    entity_id: switch.YOUR_PUMP_PLUG
+    to: "on"
+conditions:
+  - condition: state
+    entity_id: input_boolean.pump_leak_latch
+    state: "on"
+actions:
+  - action: switch.turn_off
+    target: { entity_id: switch.YOUR_PUMP_PLUG }
+  - action: notify.mobile_app_YOUR_PHONE
+    data:
+      title: "Pump kept OFF"
+      message: "The leak latch is still on. Fix the leak, clear the latch, then switch the pump on by hand."

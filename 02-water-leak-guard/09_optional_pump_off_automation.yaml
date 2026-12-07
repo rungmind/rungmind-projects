@@ -1,0 +1,28 @@
+# Rungmind P02 - Water Leak Guard. Optional: supply pump off when its pipes leak.
+alias: "Leak - supply pump off"
+mode: single
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.YOUR_LEAK_SENSOR_ON_PUMP_LINE
+    to: "on"
+    for: { seconds: 5 }
+actions:
+  - action: input_boolean.turn_on          # the latch stays on until a person clears it
+    continue_on_error: true
+    target: { entity_id: input_boolean.pump_leak_latch }
+  - action: switch.turn_off
+    continue_on_error: true
+    target: { entity_id: switch.YOUR_PUMP_PLUG }
+  - wait_template: "{{ states('sensor.YOUR_PUMP_PLUG_POWER') | float(999) < 5 }}"   # unknown power counts as running
+    timeout: { seconds: 10 }
+  - if: "{{ not wait.completed }}"
+    then:
+      - action: notify.all_phones
+        data:
+          title: "PUMP STILL RUNNING"
+          message: "Leak on the pump line. The pump did not stop. Switch it off at its own switch or at the board, from a dry place."
+          data:
+            push: { sound: { name: default, critical: 1, volume: 1.0 } }
+            ttl: 0
+            priority: high
+            channel: alarm_stream

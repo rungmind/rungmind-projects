@@ -1,0 +1,16 @@
+# Rungmind P02 - Water Leak Guard. Level 1, automation 3 of 3: sensor offline for 1 hour.
+# A battery sensor sleeps between reports, so Home Assistant may take a while to mark it offline; the hour counts from then. The evening 26 h check catches one that is never marked.
+alias: "Leak sensor offline"
+mode: parallel
+max: 4
+triggers:
+  - trigger: state
+    entity_id:
+      - binary_sensor.YOUR_LEAK_SENSOR_1
+    to: ["unavailable", "unknown"]
+    for: { hours: 1 }
+actions:
+  - action: notify.mobile_app_YOUR_PHONE
+    data:
+      title: "Leak sensor OFFLINE"
+      message: "{{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }} has been offline for 1 h. That spot is not protected."

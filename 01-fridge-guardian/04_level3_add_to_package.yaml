@@ -1,0 +1,30 @@
+automation:
+  - alias: "Fridge - door open for 2 min"
+    id: fridge_door_open_2min
+    triggers:
+      # Fires once per opening: the contact must stay "on" for 2 minutes without a break.
+      # Closing the door, or the contact going unavailable, cancels the wait.
+      - trigger: state
+        entity_id: binary_sensor.freezer_door
+        to: "on"
+        for: "00:02:00"
+    actions:
+      - action: notify.mobile_app_phone   # use your own notify service
+        data:
+          title: "Freezer"
+          message: >
+            Freezer door open for 2 min. Check it is shut.
+
+  # Optional: contact battery / signal lost (the alert cannot fire without a reading)
+  - alias: "Fridge - door contact offline"
+    id: fridge_door_contact_offline
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.freezer_door
+        to: "unavailable"
+        for: "06:00:00"
+    actions:
+      - action: notify.mobile_app_phone
+        data:
+          title: "Freezer"
+          message: "No reading from the door contact for 6 h. Check its battery and Zigbee signal."

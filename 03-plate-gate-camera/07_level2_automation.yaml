@@ -1,0 +1,84 @@
+# Rungmind P03 - Right plate, wrong car. Full guide: rungmind, "Right plate, wrong car".
+# READ FIRST: this file can open a real gate.
+# - Only for a potential-free relay contact on the gate controller's separate OPEN input, connected by an installer or
+#   an electrician. Before anything is connected, the installer confirms the gate is safe to open by itself, or from a
+#   phone, even when nobody can see it.
+# - Never the step-by-step, close or photocell terminals. Nothing in this file closes the gate.
+# - Set the Shelly's own auto-off to 1 second and its power-on state to off. Keep switch.gate_open_contact out of
+#   dashboards, voice assistants and groups.
+# - The picture on your phone is not a view of the gate. Only the gate's own photocells, safety edges and force limit
+#   protect people; leave them as the installer set them. This is a convenience, not security.
+# - After pasting, run Check Configuration (Developer Tools > YAML).
+# Level 2. Needs binary_sensor.gate_closed (required from Level 2 on): without it nothing ever opens or asks.
+# Turn the Level 1 automation off. Known hole: a copied family plate opens while a family phone is home
+# (Level 3 closes that gap by asking).
+alias: "Plate gate L2 - plate + phone"
+id: plate_gate_l2
+mode: single
+max_exceeded: silent
+triggers:
+  - trigger: mqtt
+    topic: frigate/tracked_object_update
+conditions:
+  - condition: template
+    value_template: "{{ trigger.payload_json.type == 'lpr' }}"
+actions:
+  - variables:
+      plate: "{{ trigger.payload_json.plate }}"
+      car: "{{ trigger.payload_json.name or '' }}"        # 'Car 1', 'Car 2' or '' for an unknown plate
+      score: "{{ trigger.payload_json.score | float(0) }}"
+      now_ts: "{{ now().timestamp() }}"
+      prev: "{{ states('input_text.plate_gate_last_read').split('|') }}"
+      second_read: >
+        {{ prev | count == 2 and prev[0] == plate and 0 < (now_ts - (prev[1] | float(0))) <= 10 }}
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.plate_gate_last_read
+    data:
+      value: "{{ plate }}|{{ now_ts }}"
+  - condition: template                                  # wait for a second, matching read
+    value_template: "{{ second_read }}"
+  - variables:
+      phone_home: "{{ states('zone.near_home') | int(0) > 0 }}"
+      in_cooldown: >
+        {{ now_ts - (state_attr('input_datetime.plate_gate_last_pulse', 'timestamp') | float(0)) <= 60 }}
+  # Kill switch off, gate not shut, or just opened: log only, never ask
+  - if:
+      - condition: template
+        value_template: >
+          {{ not is_state('input_boolean.plate_gate_enabled', 'on')
+             or not is_state('binary_sensor.gate_closed', 'on') or in_cooldown }}
+    then:
+      - action: logbook.log
+        data:
+          name: "Plate gate"
+          message: "{{ car if car else 'Unknown car' }} seen - off, gate not shut or just opened, nothing done"
+      - stop: "Nothing to do"
+  # Unknown plate: ask (the plate text is not put in the message)
+  - if:
+      - condition: template
+        value_template: "{{ car == '' }}"
+    then:
+      - action: script.turn_on
+        target:
+          entity_id: script.plate_gate_ask
+        data:
+          variables:
+            reason: "Unknown car at the gate. Open?"
+      - stop: "Asked about an unknown car"
+  # Known plate, sure read, family phone near home: open. Anything else: ask, with the reason.
+  - if:
+      - condition: template
+        value_template: "{{ score >= 0.90 and phone_home }}"
+    then:
+      - action: script.plate_gate_pulse
+        data:
+          who: "{{ car }} (plate + phone)"
+    else:
+      - action: script.turn_on
+        target:
+          entity_id: script.plate_gate_ask
+        data:
+          variables:
+            reason: >
+              {{ 'You are away. ' if not phone_home else '' }}Plate says {{ car }}. Open?

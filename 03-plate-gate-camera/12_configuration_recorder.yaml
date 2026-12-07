@@ -1,0 +1,5 @@
+# Rungmind P03 - keeps the last plate read out of history. Merge into your existing recorder: section if you have one.
+recorder:
+  exclude:
+    entities:
+      - input_text.plate_gate_last_read

@@ -1,0 +1,133 @@
+# Rungmind P03 - Right plate, wrong car. Full guide: rungmind, "Right plate, wrong car".
+# READ FIRST: this file can open a real gate.
+# - Only for a potential-free relay contact on the gate controller's separate OPEN input, connected by an installer or
+#   an electrician. Before anything is connected, the installer confirms the gate is safe to open by itself, or from a
+#   phone, even when nobody can see it.
+# - Never the step-by-step, close or photocell terminals. Nothing in this file closes the gate.
+# - Set the Shelly's own auto-off to 1 second and its power-on state to off. Keep switch.gate_open_contact out of
+#   dashboards, voice assistants and groups.
+# - The picture on your phone is not a view of the gate. Only the gate's own photocells, safety edges and force limit
+#   protect people; leave them as the installer set them. This is a convenience, not security.
+# - After pasting, run Check Configuration (Developer Tools > YAML).
+# The only thing that ever presses the relay. One 1-second pulse on the gate's OPEN input.
+plate_gate_pulse:
+  alias: "Plate gate - one pulse on OPEN"
+  mode: single
+  max_exceeded: silent
+  fields:
+    who:
+      description: "who or what asked for the open"
+  sequence:
+    - condition: state
+      entity_id: input_boolean.plate_gate_enabled
+      state: "on"
+    - action: switch.turn_on
+      target:
+        entity_id: switch.gate_open_contact
+    - delay:
+        seconds: 1
+    - action: switch.turn_off               # the Shelly's own 1 s auto-off is the backstop
+      target:
+        entity_id: switch.gate_open_contact
+    - action: input_datetime.set_datetime
+      target:
+        entity_id: input_datetime.plate_gate_last_pulse
+      data:
+        timestamp: "{{ now().timestamp() }}"
+    - action: logbook.log
+      data:
+        name: "Plate gate"
+        message: "Opened for {{ who }}"
+    - action: notify.family_phones
+      data:
+        title: "Gate"
+        message: "Gate opened for {{ who }}"
+
+# Ask the family. Opens ONLY on a fresh tap on Open, with every check repeated at the moment of the tap.
+plate_gate_ask:
+  alias: "Plate gate - ask the family"
+  mode: single                 # a second car during the 60 s wait is dropped: nothing opens
+  max_exceeded: silent
+  fields:
+    reason:
+      description: "why we ask"
+    profile_image:
+      description: "optional saved photo of the car the plate belongs to (Level 3)"
+  sequence:
+    - variables:
+        act_open: "{{ 'GATE_OPEN_' ~ context.id }}"       # new IDs every time: an old notification can't open later
+        act_ignore: "{{ 'GATE_IGNORE_' ~ context.id }}"
+        note_tag: "{{ 'plate_gate_' ~ context.id }}"
+        has_profile: "{{ (profile_image | default('')) != '' }}"
+    - if:
+        - condition: template
+          value_template: "{{ has_profile }}"
+      then:
+        - action: notify.family_phones
+          data:
+            title: "Saved profile"
+            message: "The car this plate belongs to."
+            data:
+              tag: "{{ note_tag }}_profile"
+              image: "{{ profile_image }}"
+    - action: notify.family_phones
+      data:
+        title: "Car at the gate"
+        message: "{{ reason }}"
+        data:
+          tag: "{{ note_tag }}"
+          image: /api/camera_proxy/camera.driveway   # your camera entity
+          actions:
+            - action: "{{ act_open }}"
+              title: "Open"
+              authenticationRequired: true            # phone must be unlocked
+            - action: "{{ act_ignore }}"
+              title: "Ignore"
+    - wait_for_trigger:
+        - trigger: event
+          event_type: mobile_app_notification_action
+          event_data:
+            action: "{{ act_open }}"
+        - trigger: event
+          event_type: mobile_app_notification_action
+          event_data:
+            action: "{{ act_ignore }}"
+      timeout:
+        seconds: 60
+      continue_on_timeout: true
+    # Remove the buttons, answered or not, so no dead Open button stays on a lock screen
+    - action: notify.family_phones
+      data:
+        message: clear_notification
+        data:
+          tag: "{{ note_tag }}"
+    - if:
+        - condition: template
+          value_template: "{{ has_profile }}"
+      then:
+        - action: notify.family_phones
+          data:
+            message: clear_notification
+            data:
+              tag: "{{ note_tag }}_profile"
+    - if:
+        - condition: template
+          value_template: "{{ wait.trigger is not none and wait.trigger.event.data.action == act_open }}"
+        - condition: state
+          entity_id: input_boolean.plate_gate_enabled
+          state: "on"
+        - condition: state                        # no gate-closed sensor yet? delete these 3 lines (Level 1 only; required from Level 2 on)
+          entity_id: binary_sensor.gate_closed
+          state: "on"
+        - condition: template                     # 60 s since the last pulse
+          value_template: >
+            {{ now().timestamp() - (state_attr('input_datetime.plate_gate_last_pulse', 'timestamp') | float(0)) > 60 }}
+      then:
+        - action: script.plate_gate_pulse
+          data:
+            who: "a tap on Open"
+      else:
+        - action: logbook.log
+          data:
+            name: "Plate gate"
+            message: "Asked ({{ reason }}) - not opened"

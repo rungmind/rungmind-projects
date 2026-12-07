@@ -1,0 +1,20 @@
+# Rungmind P03 - Mosquitto access list.
+# This narrows who can fake a plate read. It does not close every path: Home Assistant's own users
+# (homeassistant, addons) keep full access, and the app needs that.
+# A login that isn't listed gets no access at all: add every MQTT device you use before you restart the broker.
+# Keep the broker off the internet.
+user frigate
+topic readwrite frigate/#
+
+# Home Assistant's own two users: the app's docs say they must keep full access
+user homeassistant
+topic readwrite #
+
+user addons
+topic readwrite #
+
+# every other MQTT device gets its own login and only its own topics, never write on frigate/#
+# only if you give the Zigbee2MQTT app its own login instead of the built-in one
+user zigbee2mqtt
+topic readwrite zigbee2mqtt/#
+topic readwrite homeassistant/#

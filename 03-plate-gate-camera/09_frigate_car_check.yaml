@@ -1,0 +1,10 @@
+# Rungmind P03 - car check model. It can only turn an automatic open into a question.
+# The AI is not a lock and not a safety device.
+# Frigate writes this itself when you use Classification > Add Classification: don't paste it as well.
+classification:
+  custom:
+    family_cars:
+      threshold: 0.8
+      object_config:
+        objects: [car]
+        classification_type: attribute

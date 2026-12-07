@@ -1,0 +1,17 @@
+# Rungmind P02 - Water Leak Guard. Level 3: main valve offline or without power for 10 minutes.
+alias: "Main valve offline or no power"
+mode: single
+triggers:
+  - trigger: state
+    entity_id: valve.YOUR_MAIN_VALVE
+    to: ["unavailable", "unknown"]
+    for: { minutes: 10 }
+  - trigger: state
+    entity_id: binary_sensor.YOUR_MAIN_VALVE_HAS_POWER
+    to: "off"
+    for: { minutes: 10 }
+actions:
+  - action: notify.mobile_app_YOUR_PHONE
+    data:
+      title: "Main valve has no power / offline"
+      message: "The water valve cannot close on a leak until this is fixed. Check its USB adapter and the Wi-Fi."

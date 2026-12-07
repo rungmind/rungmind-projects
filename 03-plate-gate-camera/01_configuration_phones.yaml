@@ -1,0 +1,7 @@
+# Rungmind P03 - phones that get the gate questions. Use your own notify names.
+notify:
+  - platform: group
+    name: family_phones
+    services:
+      - action: mobile_app_phone_a
+      - action: mobile_app_phone_b

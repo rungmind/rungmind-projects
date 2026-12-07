@@ -1,0 +1,19 @@
+# Rungmind P03 - alert only. Sends nothing to the gate.
+alias: "Plate gate - open too long"
+id: plate_gate_open_too_long
+mode: single
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.gate_closed
+    to: "off"
+    for:
+      minutes: 5                      # your gate's normal cycle plus a margin
+actions:
+  - action: notify.family_phones
+    data:
+      title: "Gate"
+      message: "Gate open for more than 5 minutes - check it."
+  - action: logbook.log
+    data:
+      name: "Plate gate"
+      message: "Gate open too long"

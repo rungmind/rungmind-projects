@@ -1,0 +1,191 @@
+# Rungmind P02 - Water Leak Guard. Full guide: rungmind, "Water Leak Guard".
+# Level 2: the escalation ladder. Ask -> ring + flash + speak -> every phone -> (Level 3) close the valve.
+# READ FIRST: a sensor is a warning, not a guarantee. If power, Wi-Fi or Home Assistant is down, none of this runs.
+leak_ladder:
+  alias: "Leak escalation ladder"
+  mode: parallel          # one run per wet room
+  max: 4
+  fields:
+    sensor: { description: "Wet leak sensor (binary_sensor)", required: true }
+    room:   { description: "Room name, spoken aloud", required: true, example: "kitchen" }
+  sequence:
+    - variables:
+        ack_id: "{{ 'LEAK_ACK_' ~ context.id }}"   # a new button id for every run
+        ts_wet: "{{ now().timestamp() }}"
+        t_wet: "{{ now().strftime('%H:%M') }}"
+        people_home: "{{ states('zone.home') | int(0) }}"
+        step: 1
+        ack_by: "nobody"
+        escalate: true
+        answer: "none"
+        tapped: false
+        valve_fitted: false    # Level 3: set to true once the valve is fitted and set up
+
+    # NOBODY HOME + VALVE: close the water at once. The alerts below still go out.
+    - if: "{{ valve_fitted and people_home == 0 }}"
+      then:
+        - action: script.turn_on
+          continue_on_error: true
+          target: { entity_id: script.leak_valve_close }
+          data:
+            variables: { room: "{{ room }}", t_wet: "{{ t_wet }}", why: "nobody home" }
+
+    # STEP 1 - ASK (only when someone is home)
+    - if: "{{ people_home > 0 }}"
+      then:
+        - action: assist_satellite.ask_question
+          continue_on_error: true      # nobody answers = Home Assistant raises "no answer"; the ladder goes on
+          data:
+            entity_id: assist_satellite.YOUR_VOICE_SPEAKER
+            question: "Water in the {{ room }}. Is someone on it?"
+            preannounce: true
+            answers:
+              - id: on_it
+                sentences: ["yes", "yes I'm on it", "I'm on it", "on it", "I see it", "I've got it"]
+              - id: false_alarm
+                sentences: ["false alarm", "it's a test", "test"]
+              - id: help
+                sentences: ["no", "help", "I need help"]
+          response_variable: voice
+        - variables:
+            answer: "{{ voice.id if (voice is defined and voice is mapping and voice.id) else 'none' }}"
+
+    - choose:
+        - conditions: "{{ answer == 'on_it' }}"
+          sequence:
+            - variables: { ack_by: "voice", escalate: false }
+            - wait_template: "{{ is_state(sensor, 'off') }}"    # someone is on it: give them 10 minutes
+              timeout: { minutes: 10 }
+            - if: "{{ not wait.completed }}"
+              then:
+                - variables: { escalate: true, ack_by: "voice, still wet after 10 min" }
+        - conditions: "{{ answer == 'false_alarm' }}"
+          sequence:
+            - wait_template: "{{ is_state(sensor, 'off') }}"    # a false alarm has to dry within 3 minutes
+              timeout: { minutes: 3 }
+            - if: "{{ wait.completed }}"
+              then:
+                - action: logbook.log
+                  continue_on_error: true
+                  data:
+                    name: "Leak ladder"
+                    message: "{{ room }}: 'false alarm' said and the sensor is dry again"
+                    entity_id: "{{ sensor }}"
+                - stop: "False alarm confirmed"
+            - variables: { ack_by: "said false alarm, sensor still wet" }
+        - conditions: "{{ answer == 'help' and valve_fitted }}"
+          sequence:
+            - action: script.turn_on       # "help" closes the valve now; the alerts keep going
+              continue_on_error: true
+              target: { entity_id: script.leak_valve_close }
+              data:
+                variables: { room: "{{ room }}", t_wet: "{{ t_wet }}", why: "voice: help" }
+
+    # STEP 2 - RING, FLASH, SPEAK (the critical alert goes first)
+    - if: "{{ escalate }}"
+      then:
+        - variables: { step: 2 }
+        - action: notify.mobile_app_YOUR_PHONE
+          continue_on_error: true
+          data:
+            title: "WATER - {{ room | upper }}"
+            message: "Leak since {{ t_wet }}. Tap if you are on it."
+            data:
+              push: { sound: { name: default, critical: 1, volume: 1.0 } }
+              ttl: 0
+              priority: high
+              channel: alarm_stream
+              actions:
+                - action: "{{ ack_id }}"
+                  title: "I'm on it"
+        - action: scene.create              # remember the light, so it ends the way it was
+          continue_on_error: true
+          data: { scene_id: leak_light_before, snapshot_entities: [light.YOUR_HALLWAY_LIGHT] }
+        - repeat:                           # 6 toggles = 3 slow flashes, one toggle every 0.7 s
+            count: 6
+            sequence:
+              - action: light.toggle
+                continue_on_error: true
+                target: { entity_id: light.YOUR_HALLWAY_LIGHT }
+              - delay: { milliseconds: 700 }
+        - action: scene.turn_on
+          continue_on_error: true
+          target: { entity_id: scene.leak_light_before }
+        - action: assist_satellite.announce
+          continue_on_error: true
+          target: { entity_id: assist_satellite.YOUR_VOICE_SPEAKER }
+          data: { message: "Water in the {{ room }}. Please check now." }
+        - wait_for_trigger:
+            - trigger: event
+              event_type: mobile_app_notification_action
+              event_data: { action: "{{ ack_id }}" }
+          timeout: { minutes: 2 }
+        - if: "{{ wait.trigger is not none }}"
+          then:
+            - variables: { ack_by: "phone button" }
+          else:
+            # STEP 3 - EVERY PHONE, once a minute, up to 5 times; stops early on a tap or a dry floor
+            - if: "{{ is_state(sensor, 'on') }}"
+              then:
+                - variables: { step: 3 }
+                - repeat:
+                    sequence:
+                      - action: notify.all_phones
+                        continue_on_error: true
+                        data:
+                          title: "WATER - STILL NOBODY ({{ room }})"
+                          message: "Leak since {{ t_wet }}. Tap if you are on it."
+                          data:
+                            push: { sound: { name: default, critical: 1, volume: 1.0 } }
+                            ttl: 0
+                            priority: high
+                            channel: alarm_stream
+                            actions: [{ action: "{{ ack_id }}", title: "I'm on it" }]
+                      - wait_for_trigger:
+                          - trigger: event
+                            event_type: mobile_app_notification_action
+                            event_data: { action: "{{ ack_id }}" }
+                        timeout: { minutes: 1 }
+                      - if: "{{ wait.trigger is not none }}"
+                        then:
+                          - variables: { tapped: true }
+                    until: "{{ tapped or repeat.index >= 5 or is_state(sensor, 'off') }}"
+                - variables:
+                    ack_by: "{{ 'phone button (step 3)' if tapped else 'nobody' }}"
+                # LEVEL 3 - close the valve only if nobody answered AND it is still wet
+                - if: "{{ valve_fitted and ack_by == 'nobody' and is_state(sensor, 'on') }}"
+                  then:
+                    - action: script.turn_on
+                      continue_on_error: true
+                      target: { entity_id: script.leak_valve_close }
+                      data:
+                        variables: { room: "{{ room }}", t_wet: "{{ t_wet }}", why: "nobody answered (step 3)" }
+
+    # RECEIPT - wait for a dry floor, make sure it stays dry, then report
+    - wait_template: "{{ is_state(sensor, 'off') }}"
+      timeout: { hours: 2 }
+    - if: "{{ not wait.completed }}"
+      then:
+        - action: notify.mobile_app_YOUR_PHONE
+          continue_on_error: true
+          data:
+            title: "Leak - {{ room }} STILL WET"
+            message: "Wet since {{ t_wet }} (2 h). Step {{ step }}, handled by {{ ack_by }}."
+        - stop: "Still wet after 2 h"
+    - delay: { minutes: 2 }
+    - variables:
+        dry_ok: "{{ is_state(sensor, 'off') }}"
+        minutes_wet: "{{ ((now().timestamp() - ts_wet) / 60) | round(0) | int }}"
+    - action: notify.mobile_app_YOUR_PHONE
+      continue_on_error: true
+      data:
+        title: "Leak report - {{ room }}"
+        message: >-
+          Wet {{ t_wet }} · step {{ step }} · handled by {{ ack_by }} ·
+          {{ 'dry ' ~ now().strftime('%H:%M') if dry_ok else 'WET AGAIN' }} · {{ minutes_wet }} min.
+    - action: logbook.log
+      continue_on_error: true
+      data:
+        name: "Leak ladder"
+        message: "{{ room }}: wet {{ t_wet }}, step {{ step }}, {{ ack_by }}, {{ minutes_wet }} min"
+        entity_id: "{{ sensor }}"

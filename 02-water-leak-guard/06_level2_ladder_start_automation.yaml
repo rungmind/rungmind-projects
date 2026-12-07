@@ -1,0 +1,17 @@
+# Rungmind P02 - Water Leak Guard. Level 2: wet for 5 seconds -> start the ladder.
+alias: "Leak ladder - start"
+mode: parallel
+max: 4
+triggers:
+  - trigger: state
+    entity_id:
+      - binary_sensor.YOUR_LEAK_SENSOR_1
+    to: "on"
+    for: { seconds: 5 }
+actions:
+  - action: script.turn_on            # does not wait, so a second room can start its own run
+    target: { entity_id: script.leak_ladder }
+    data:
+      variables:
+        sensor: "{{ trigger.entity_id }}"
+        room: "{{ area_name(trigger.entity_id) or 'house' }}"

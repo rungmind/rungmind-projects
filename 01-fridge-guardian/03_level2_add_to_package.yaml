@@ -1,0 +1,43 @@
+template:
+  - binary_sensor:
+      # Bottle warm AND not in a defrost window, held for 30 min.
+      # A template + delay_on (instead of a numeric_state trigger with for:) also catches the case
+      # where the bottle is already warm when a defrost window ends.
+      - name: "Freezer bottle warm (outside defrost)"
+        unique_id: freezer_bottle_warm
+        state: >
+          {{ states('sensor.freezer_bottle_temperature') | float(-99) > -12
+             and is_state('binary_sensor.fridge_defrost_window', 'off') }}
+        delay_on: "00:30:00"
+        availability: "{{ has_value('sensor.freezer_bottle_temperature') }}"
+
+automation:
+  - alias: "Fridge - freezer bottle above -12 C (example threshold)"
+    id: fridge_bottle_warm
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.freezer_bottle_warm
+        from: "off"
+        to: "on"
+    actions:
+      - action: notify.mobile_app_phone   # use your own notify service
+        data:
+          title: "Freezer"
+          message: >
+            Bottle probe {{ states('sensor.freezer_bottle_temperature') | round(1) }} C,
+            above -12 C for 30 min, not in a defrost. Check the freezer door is shut.
+            Example alert line, not a food-safety line - follow food-safety advice.
+
+  # Optional: probe battery / signal lost (the alert cannot fire without a reading)
+  - alias: "Fridge - bottle probe offline"
+    id: fridge_bottle_probe_offline
+    triggers:
+      - trigger: state
+        entity_id: sensor.freezer_bottle_temperature
+        to: "unavailable"
+        for: "01:00:00"
+    actions:
+      - action: notify.mobile_app_phone
+        data:
+          title: "Freezer"
+          message: "No reading from the bottle probe for 1 h. Check its battery and Zigbee signal."
