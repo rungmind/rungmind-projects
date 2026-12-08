@@ -1,0 +1,363 @@
+blueprint:
+  name: Fridge alerts from a power plug (Rungmind)
+  description: |
+    Watches the fridge through a power meter plug and sends a phone notification:
+
+    - the compressor runs too long without stopping (after a defrost this alert waits for a quiet time)
+    - no reading from the plug, or no power draw at all for hours
+    - optional: a door contact stays open
+    - optional: a temperature probe stays warm outside a defrost
+
+    **It only notifies. It never switches anything.** Use a meter-only plug if you can.
+    If your plug has a relay, a tap, an app, a schedule or a power-cut setting can switch the fridge
+    off, and this blueprint only tells you after the "no power draw" time. Set its power-on default to
+    ON, remove its timers and schedules, and disable its switch entity (full list in the guide's
+    safety notes).
+
+    **Before you start:** create a helper of type "Date and/or time", choose **Date and time**,
+    and select it below. It remembers the last defrost.
+
+    **Tune it from your own power graph:** set "Compressor is running above" to about half of your
+    lowest running power, and "Defrost heater above" between your highest compressor power and the
+    defrost block. An inverter fridge may run for hours normally. A few plugs read 0 W for a very
+    small idle draw: raise the "no power draw" time, or set that limit to 0 (that turns the
+    no-power-draw alert off; the no-reading alert still works).
+
+    Timers start again after Home Assistant restarts. These are example alert lines, not
+    food-safety limits.
+
+    Guide with parts, wiring-free setup and safety notes:
+    https://rungmind.com/projects/fridge-guardian/
+  domain: automation
+  author: Rungmind
+  source_url: https://github.com/rungmind/rungmind-projects/blob/main/01-fridge-guardian/blueprint_fridge_alerts.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    power_sensor:
+      name: Fridge power sensor
+      description: The power reading (W) of the plug the fridge is on.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: power
+    notify_device:
+      name: Phone to notify
+      description: A phone with the Home Assistant Companion app.
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+    defrost_memory:
+      name: Last defrost helper
+      description: A "Date and time" helper (input_datetime) used only by this automation.
+      selector:
+        entity:
+          filter:
+            - domain: input_datetime
+    tuning:
+      name: Tuning
+      icon: mdi:tune
+      collapsed: true
+      input:
+        running_w:
+          name: Compressor is running above
+          default: 12
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 0.5
+              unit_of_measurement: W
+              mode: box
+        defrost_w:
+          name: Defrost heater above
+          default: 150
+          selector:
+            number:
+              min: 50
+              max: 1000
+              step: 5
+              unit_of_measurement: W
+              mode: box
+        defrost_confirm_min:
+          name: Count it as a defrost after
+          default: 2
+          selector:
+            number:
+              min: 1
+              max: 15
+              unit_of_measurement: min
+              mode: box
+        long_run_min:
+          name: Alert when it runs non-stop for
+          description: About 3 times a normal run on your own graph.
+          default: 45
+          selector:
+            number:
+              min: 15
+              max: 600
+              unit_of_measurement: min
+              mode: box
+        quiet_min:
+          name: Quiet time after a defrost
+          default: 90
+          selector:
+            number:
+              min: 30
+              max: 360
+              unit_of_measurement: min
+              mode: box
+        no_reading_min:
+          name: Alert when the plug gives no reading for
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 120
+              unit_of_measurement: min
+              mode: box
+        no_draw_w:
+          name: No power draw means below
+          default: 0.5
+          selector:
+            number:
+              min: 0
+              max: 5
+              step: 0.1
+              unit_of_measurement: W
+              mode: box
+        no_draw_hours:
+          name: Alert when there is no power draw for
+          default: 3
+          selector:
+            number:
+              min: 1
+              max: 24
+              step: 0.5
+              unit_of_measurement: h
+              mode: box
+    door:
+      name: Optional - door contact
+      icon: mdi:door-open
+      collapsed: true
+      input:
+        door_sensor:
+          name: Door contact
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+                  device_class:
+                    - door
+                    - opening
+                    - window
+        door_open_min:
+          name: Alert when it stays open for
+          default: 2
+          selector:
+            number:
+              min: 1
+              max: 30
+              unit_of_measurement: min
+              mode: box
+        door_lost_hours:
+          name: Alert when the contact gives no reading for
+          default: 6
+          selector:
+            number:
+              min: 1
+              max: 48
+              unit_of_measurement: h
+              mode: box
+    temperature:
+      name: Optional - temperature probe
+      icon: mdi:thermometer
+      collapsed: true
+      input:
+        probe:
+          name: Temperature probe in the freezer
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: temperature
+        probe_limit:
+          name: Warm means above
+          description: >
+            In your sensor's own unit. The default -12 is for °C. If your sensor shows °F,
+            enter about 10.
+          default: -12
+          selector:
+            number:
+              min: -40
+              max: 50
+              step: 0.5
+              mode: box
+        probe_warm_min:
+          name: Alert when it stays warm for
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 240
+              unit_of_measurement: min
+              mode: box
+        probe_lost_min:
+          name: Alert when the probe gives no reading for
+          default: 60
+          selector:
+            number:
+              min: 10
+              max: 720
+              unit_of_measurement: min
+              mode: box
+
+mode: parallel
+max: 10
+
+variables:
+  power: !input power_sensor
+  helper: !input defrost_memory
+  probe: !input probe
+  running_w: !input running_w
+  defrost_w: !input defrost_w
+  long_run_min: !input long_run_min
+  quiet_min: !input quiet_min
+  no_draw_hours: !input no_draw_hours
+  door_open_min: !input door_open_min
+  door_lost_hours: !input door_lost_hours
+  probe_limit: !input probe_limit
+  probe_warm_min: !input probe_warm_min
+  probe_lost_min: !input probe_lost_min
+
+triggers:
+  - trigger: numeric_state
+    id: long_run
+    entity_id: !input power_sensor
+    above: !input running_w
+    below: !input defrost_w
+    for:
+      minutes: !input long_run_min
+  - trigger: numeric_state
+    id: defrost
+    entity_id: !input power_sensor
+    above: !input defrost_w
+    for:
+      minutes: !input defrost_confirm_min
+  - trigger: state
+    id: no_reading
+    entity_id: !input power_sensor
+    to:
+      - unavailable
+      - unknown
+    for:
+      minutes: !input no_reading_min
+  - trigger: numeric_state
+    id: no_draw
+    entity_id: !input power_sensor
+    below: !input no_draw_w
+    for:
+      hours: !input no_draw_hours
+  - trigger: state
+    id: door
+    entity_id: !input door_sensor
+    to: "on"
+    for:
+      minutes: !input door_open_min
+  - trigger: state
+    id: door_lost
+    entity_id: !input door_sensor
+    to: unavailable
+    for:
+      hours: !input door_lost_hours
+  - trigger: numeric_state
+    id: warm
+    entity_id: !input probe
+    above: !input probe_limit
+    for:
+      minutes: !input probe_warm_min
+  - trigger: state
+    id: probe_lost
+    entity_id: !input probe
+    to: unavailable
+    for:
+      minutes: !input probe_lost_min
+
+actions:
+  - choose:
+      # A defrost: remember it, and count the quiet time from the moment the heater stops.
+      - conditions:
+          - condition: trigger
+            id: defrost
+        sequence:
+          - action: input_datetime.set_datetime
+            target:
+              entity_id: !input defrost_memory
+            data:
+              timestamp: "{{ now().timestamp() }}"
+          - wait_template: "{{ states(power) | float(0) < defrost_w }}"
+            timeout:
+              hours: 2
+          - action: input_datetime.set_datetime
+            target:
+              entity_id: !input defrost_memory
+            data:
+              timestamp: "{{ now().timestamp() }}"
+          - stop: Defrost noted
+      # Long run: after a defrost, wait for the quiet time to end. If the compressor stops first, drop it.
+      - conditions:
+          - condition: trigger
+            id: long_run
+        sequence:
+          - wait_template: >
+              {% set p = states(power) | float(0) %}
+              {{ p <= running_w or p >= defrost_w
+                 or now().timestamp() - (state_attr(helper, 'timestamp') | float(0)) > quiet_min * 60 }}
+          # "stop" ends the whole run. A plain condition here would only leave this block and still notify.
+          - if:
+              - condition: template
+                value_template: "{{ not (running_w < states(power) | float(0) < defrost_w) }}"
+            then:
+              - stop: The compressor stopped
+      # Warm probe: it must still be warm once the quiet time (plus the warm time) has passed.
+      - conditions:
+          - condition: trigger
+            id: warm
+        sequence:
+          - wait_template: >
+              {{ states(probe) | float(-999) <= probe_limit
+                 or now().timestamp() - (state_attr(helper, 'timestamp') | float(0))
+                    > (quiet_min + probe_warm_min) * 60 }}
+          - if:
+              - condition: template
+                value_template: "{{ not (states(probe) | float(-999) > probe_limit) }}"
+            then:
+              - stop: The probe cooled down
+  - domain: mobile_app
+    type: notify
+    device_id: !input notify_device
+    title: Fridge
+    message: >-
+      {% if trigger.id == 'long_run' -%}
+      Compressor has run over {{ long_run_min }} min non-stop. Check the doors are closed.
+      {%- elif trigger.id in ['no_reading', 'no_draw'] -%}
+      No power reading or no power draw from the fridge plug. Check the fridge has power (its inside light, the plug,
+      the breaker and RCD/GFCI). If the plug or socket is warm or discoloured, switch that circuit off at the board
+      and call an electrician. If the breaker or RCD/GFCI keeps tripping, don't keep resetting it, call an electrician.
+      Follow food-safety advice after an outage.
+      {%- elif trigger.id == 'door' -%}
+      The door has been open for {{ door_open_min }} min. Check it is shut.
+      {%- elif trigger.id == 'door_lost' -%}
+      No reading from the door contact for {{ door_lost_hours }} h. Check its battery and signal.
+      {%- elif trigger.id == 'warm' -%}
+      Freezer probe {{ states(probe) }} {{ state_attr(probe, 'unit_of_measurement') }}, above your limit of
+      {{ probe_limit }} {{ state_attr(probe, 'unit_of_measurement') }}, outside the quiet time after the last
+      defrost the plug saw. Check the freezer door is shut.
+      This is not a food-safety line - follow food-safety advice.
+      {%- else -%}
+      No reading from the temperature probe for {{ probe_lost_min }} min. Check its battery and signal.
+      {%- endif %}
